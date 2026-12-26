@@ -28,6 +28,13 @@ button{font:inherit;cursor:pointer;color:inherit}
 .search input:focus{border-bottom-color:var(--red)}
 .hint{font-size:14px;color:var(--mute);margin:12px 0 0}
 
+.tabs{display:flex;gap:10px;margin:36px 0 0}
+.tab{display:flex;align-items:center;gap:10px;background:none;border:2px solid var(--ink);border-radius:999px;padding:9px 20px;font:700 17px/1.2 'Unbounded',sans-serif}
+.tab span{font:600 14px/1 'Golos Text',sans-serif;color:var(--mute)}
+.tab:hover{border-color:var(--red)}
+.tab[aria-pressed=true]{background:var(--red);border-color:var(--red);color:var(--white)}
+.tab[aria-pressed=true] span{color:var(--white)}
+.tabs + .count{margin-top:18px}
 .count{margin:36px 0 10px;font-size:14px;color:var(--mute)}
 .list{border-top:2px solid var(--ink)}
 .item{border-bottom:1px solid var(--line)}
@@ -127,9 +134,10 @@ dd{margin:0;white-space:pre-line}
   <div class="search">
     <label for="q">Промокод или название акции</label>
     <input id="q" type="search" placeholder="Хмель" autocomplete="off" autocapitalize="characters" spellcheck="false">
-    <p class="hint">По-русски, латиницей или в неправильной раскладке — найдётся одно и то же.</p>
+    <p class="hint">По-русски, латиницей или в неправильной раскладке — найдётся одно и то же. Поиск идёт сразу по всем годам.</p>
   </div>
 
+  <div class="tabs hidden" id="tabs" role="group" aria-label="Год"></div>
   <div class="count" id="count"></div>
   <div class="list" id="list" aria-live="polite"></div>
 </main>
@@ -166,6 +174,8 @@ const fmt = d => d.toLocaleDateString('ru-RU', {day:'numeric', month:'long', yea
 
 /* ---------- данные ---------- */
 let ROWS = [];
+let TABS = [];   // листы «Акции 2026», «Акции 2027»… по возрастанию года
+let tab = null; // открытый лист
 let openId = null;
 const openGroups = new Set();
 
@@ -198,13 +208,13 @@ function buildGroups(rows){
 
 const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return n + ' ' + (a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many); };
 
-function itemHtml(r, key){
+function itemHtml(r, key, withYear){
   const open = key === openId;
   return '<div class="item' + (r.state.cls === 'off' ? ' is-off' : '') + '">' +
     '<button class="row" data-id="' + esc(key) + '" aria-expanded="' + open + '">' +
       '<span class="code">' + esc(r.iiko || r.guest || '—') + '</span>' +
       '<span class="pill ' + r.state.cls + '">' + esc(r.state.text) + '</span>' +
-      '<span class="sub">' + esc([r.guest && r.guest !== r.iiko ? r.guest : '', r.name].filter(Boolean).join(': ')) + '</span>' +
+      '<span class="sub">' + (withYear && TABS.length > 1 ? esc(yearOf(r.sheet)) + ' · ' : '') + esc([r.guest && r.guest !== r.iiko ? r.guest : '', r.name].filter(Boolean).join(': ')) + '</span>' +
     '</button>' + (open ? detail(r) : '') + '</div>';
 }
 
@@ -276,13 +286,36 @@ function score(r, q){
   return best;
 }
 
+const yearOf = name => (String(name).match(/20\d\d/) || [name])[0];
+const working = name => ROWS.filter(r => r.sheet === name && r.state.cls !== 'off').length;
+
+function setTabs(payload){
+  TABS = (payload.sheets || []).filter(s => !s.error).map(s => s.name).sort((a, b) => yearOf(a).localeCompare(yearOf(b)));
+  if (TABS.includes(tab)) return;
+  // Открываем текущий год, а пока в нём пусто — тот, где есть работающие акции
+  const now = TABS.find(n => yearOf(n) === String(new Date().getFullYear()));
+  tab = now && working(now) ? now : TABS.find(working) || now || TABS[0];
+}
+
+function renderTabs(hide){
+  $('tabs').classList.toggle('hidden', hide || TABS.length < 2);
+  $('tabs').innerHTML = TABS.map(n => '<button class="tab" data-tab="' + esc(n) + '" aria-pressed="' + (n === tab) + '">' + esc(yearOf(n)) + '<span>' + working(n) + '</span></button>').join('');
+}
+
 function render(){
   const q = $('q').value.trim();
   let list;
+  renderTabs(!!plain(q));
   if (!plain(q)){
-    const groups = buildGroups(ROWS);
-    const offCount = ROWS.filter(r => r.state.cls === 'off').length;
-    $('count').textContent = 'Работают: ' + (ROWS.length - offCount) + ', не работают: ' + offCount;
+    const rows = ROWS.filter(r => r.sheet === tab);
+    const groups = buildGroups(rows);
+    const offCount = rows.filter(r => r.state.cls === 'off').length;
+    $('count').textContent = 'Работают: ' + (rows.length - offCount) + ', не работают: ' + offCount;
+    if (!rows.length){
+      $('count').textContent = '';
+      $('list').innerHTML = '<div class="empty">В листе «' + esc(tab) + '» пока нет акций.</div>';
+      return;
+    }
     $('list').innerHTML = groups.map(g => {
       const open = openGroups.has(g.key);
       return '<section class="group' + (open ? ' open' : '') + (g.dim ? ' dim' : '') + '">' +
@@ -309,7 +342,7 @@ function render(){
     return;
   }
 
-  $('list').innerHTML = list.map(r => itemHtml(r, r.id)).join('');
+  $('list').innerHTML = list.map(r => itemHtml(r, r.id, true)).join('');
 }
 
 function detail(r){
@@ -357,6 +390,10 @@ $('list').addEventListener('click', e => {
   const b = e.target.closest('.row');
   if (b){ openId = openId === b.dataset.id ? null : b.dataset.id; render(); }
 });
+$('tabs').addEventListener('click', e => {
+  const b = e.target.closest('.tab');
+  if (b){ tab = b.dataset.tab; openId = null; openGroups.clear(); render(); }
+});
 $('reload').addEventListener('click', () => load(store.get()));
 $('gateForm').addEventListener('submit', e => { e.preventDefault(); load($('gateKey').value.trim()); });
 
@@ -369,6 +406,7 @@ async function load(key){
     if (!data.ok){ store.del(); showGate(data.error === 'key' ? 'Неверный ключ доступа' : 'Ошибка: ' + data.error); return; }
     store.set(key);
     ROWS = buildRows(data);
+    setTabs(data);
     $('loading').classList.add('hidden'); $('gate').classList.add('hidden'); $('app').classList.remove('hidden');
     $('updated').textContent = 'Данные на ' + new Date(data.updated).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'});
     render(); $('q').focus();

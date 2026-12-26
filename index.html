@@ -234,7 +234,7 @@ function buildRows(payload){
         status: g('status'), until: g('until'), source: g('source'),
         extra: sh.headers.map((h, j) => [h, String(v[j] || '').trim()]).filter(([h, val], j) => !used.has(j) && h && val)
       };
-      if (!r.iiko && !r.guest && !r.name) return;
+      if (!r.iiko && !r.guest && /^\d*$/.test(r.name)) return; // пустые и служебные строки («1» под шапкой)
       const parts = [r.iiko, r.guest].filter(Boolean);
       r._codes = [...new Set(parts.concat(parts.join(',').split(/[,;\/\n]+/)).map(latin).filter(Boolean))];
       r._text = latin([r.name, r.details, r.trc, r.city, r.source].join(' '));

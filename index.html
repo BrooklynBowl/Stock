@@ -163,12 +163,14 @@ const plain = s => String(s || '').toLowerCase().replace(/ё/g,'е').replace(/[^
 const latin = s => plain(s).split('').map(c => TR[c] ?? c).join('').replace(/kh|h/g,'x');
 const swapLayout = (s, from, to) => String(s).toLowerCase().split('').map(c => { const i = from.indexOf(c); return i >= 0 ? to[i] : c; }).join('');
 
-function parseDate(s){
-  const m = String(s || '').match(/(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})/);
-  if (!m) return null;
-  let y = +m[3]; if (y < 100) y += 2000;
-  const d = new Date(y, +m[2] - 1, +m[1], 23, 59, 59);
-  return isNaN(d) ? null : d;
+/* «до 31.01.2027» → end; «с 28.12.2026 до 10.01.2027» → start и end: срок — всегда последняя дата */
+function parseTerm(s){
+  const all = [...String(s || '').matchAll(/(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4}|\d{2})(?!\d)/g)].map(m => {
+    const y = +m[3] < 100 ? +m[3] + 2000 : +m[3];
+    return [y, +m[2] - 1, +m[1]];
+  });
+  if (!all.length) return {start:null, end:null};
+  return {start: all.length > 1 ? new Date(...all[0]) : null, end: new Date(...all[all.length - 1], 23, 59, 59)};
 }
 const fmt = d => d.toLocaleDateString('ru-RU', {day:'numeric', month:'long', year:'numeric'});
 
@@ -260,12 +262,13 @@ function stateOf(r){
   if (r.inactive) return {cls:'off', text:'Не работает'};
   if (r.status === 'FALSE') return {cls:'none', text:'Не запущена'};
   if (r.status && /^(?!false$|true$).*(нет|не запущ|стоп|отключ|выключ|заверш)/i.test(r.status)) return {cls:'off', text:'Не действует'};
-  const d = parseDate(r.until);
+  const {start, end: d} = parseTerm(r.until);
   if (d){
-    const days = Math.round((d - today) / 864e5);
-    if (d < new Date()) return {cls:'off', text:'Закончилась ' + d.toLocaleDateString('ru-RU'), date:d};
-    if (days <= 7) return {cls:'soon', text: days < 1 ? 'Последний день' : 'Ещё ' + days + ' дн.', date:d};
-    return {cls:'on', text:'До ' + d.toLocaleDateString('ru-RU'), date:d};
+    const days = Math.floor((d - today) / 864e5);
+    if (d < new Date()) return {cls:'off', text:'Закончилась ' + d.toLocaleDateString('ru-RU'), date:d, start};
+    if (start && start > today) return {cls:'none', text:'Начнётся ' + start.toLocaleDateString('ru-RU'), date:d, start};
+    if (days <= 7) return {cls:'soon', text: days < 1 ? 'Последний день' : 'Ещё ' + days + ' дн.', date:d, start};
+    return {cls:'on', text:'До ' + d.toLocaleDateString('ru-RU'), date:d, start};
   }
   if (r.until) return {cls:'on', text:r.until};
   return {cls:'none', text:'Срок не указан'};
@@ -348,7 +351,7 @@ function render(){
 function detail(r){
   const chips = r.trc ? '<div class="chips">' + r.trc.split(/[,;\n]+/).map(s => s.trim()).filter(Boolean).map(s => '<span class="chip">' + esc(s) + '</span>').join('') + '</div>' : '—';
   const u = r.state.date
-    ? '<span class="until-' + r.state.cls + '">' + fmt(r.state.date) + '</span>' + (r.state.cls === 'soon' ? ' (' + esc(r.state.text.toLowerCase()) + ')' : r.state.cls === 'off' ? ' (уже не действует)' : '')
+    ? '<span class="until-' + r.state.cls + '">' + fmt(r.state.date) + '</span>' + (r.state.cls === 'soon' ? ' (' + esc(r.state.text.toLowerCase()) + ')' : r.state.cls === 'off' ? ' (уже не действует)' : '') + (r.state.start ? ', начало ' + fmt(r.state.start) : '')
     : esc(r.until || 'Срок не указан в таблице');
   const rows = [
     ['Акция', esc(r.name)],
